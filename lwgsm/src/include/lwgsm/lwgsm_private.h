@@ -172,6 +172,8 @@ typedef enum {
     LWGSM_CMD_CFUN_GET,                         /*!< Get Phone Functionality */
     LWGSM_CMD_CREG_SET,                         /*!< Network Registration set output */
     LWGSM_CMD_CREG_GET,                         /*!< Get current network registration status */
+    LWGSM_CMD_CEREG_SET,                        /*!< EPS (LTE) network registration set output */
+    LWGSM_CMD_CEREG_GET,                        /*!< Get current EPS (LTE) network registration status */
     LWGSM_CMD_CBC,                              /*!< Battery Charge */
     LWGSM_CMD_CNUM,                             /*!< Subscriber Number */
 

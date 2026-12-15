@@ -347,6 +347,50 @@ lwgsmi_parse_creg(const char* str, uint8_t skip_first) {
     return 1;
 }
 
+#if LWGSM_SIM7080
+/**
+ * \brief           Parse received +CEREG message (EPS registration, LTE)
+ *
+ * The URC (`AT+CEREG=1`) is `+CEREG: <stat>`; the `AT+CEREG?` answer is
+ * `+CEREG: <n>,<stat>`. They are told apart by the comma, not by the command
+ * in progress: a URC can arrive while `AT+CEREG?` is pending.
+ * The status is stored in the same field as +CREG on 2G modems, so
+ * \ref lwgsm_network_get_reg_status and \ref LWGSM_EVT_NETWORK_REG_CHANGED
+ * work unchanged. The event is sent only when the status changes, so polling
+ * with \ref lwgsm_network_update_reg_status does not flood the application.
+ * \param[in]       str: Input string to parse from
+ * \return          1 on success, 0 otherwise
+ */
+uint8_t
+lwgsmi_parse_cereg(const char* str) {
+    lwgsm_network_reg_status_t status;
+
+    if (*str == '+') {
+        str += 8;                               /* Skip "+CEREG: " */
+    }
+    if (strchr(str, ',') != NULL) {
+        lwgsmi_parse_number(&str);              /* Skip <n> of the query answer */
+    }
+    status = (lwgsm_network_reg_status_t)lwgsmi_parse_number(&str);
+    if (status == lwgsm.m.network.status) {
+        return 1;
+    }
+    lwgsm.m.network.status = status;
+
+    if (status == LWGSM_NETWORK_REG_STATUS_CONNECTED ||
+        status == LWGSM_NETWORK_REG_STATUS_CONNECTED_ROAMING) {
+        lwgsm_operator_get(&lwgsm.m.network.curr_operator, NULL, NULL, 0);
+#if LWGSM_CFG_NETWORK
+    } else if (lwgsm_network_is_attached()) {
+        lwgsm_network_check_status(NULL, NULL, 0);  /* Registration lost: refresh attach state */
+#endif /* LWGSM_CFG_NETWORK */
+    }
+
+    lwgsmi_send_cb(LWGSM_EVT_NETWORK_REG_CHANGED);
+    return 1;
+}
+#endif /* LWGSM_SIM7080 */
+
 /**
  * \brief           Parse received +CSQ signal value
  * \param[in]       str: Input string

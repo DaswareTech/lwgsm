@@ -190,6 +190,33 @@ lwgsm_network_get_reg_status(void) {
     return ret;
 }
 
+/**
+ * \brief           Ask the modem for its registration status and store it
+ *
+ * The status is otherwise only updated by URCs, which report changes: after
+ * a reset, or to confirm the cached value, query it with this function and
+ * then read it with \ref lwgsm_network_get_reg_status.
+ * Uses `AT+CEREG?` (EPS registration) on SIM7080, `AT+CREG?` otherwise.
+ * \param[in]       evt_fn: Callback function called when command has finished. Set to `NULL` when not used
+ * \param[in]       evt_arg: Custom argument for event callback function
+ * \param[in]       blocking: Status whether command should be blocking or not
+ * \return          \ref lwgsmOK on success, member of \ref lwgsmr_t enumeration otherwise
+ */
+lwgsmr_t
+lwgsm_network_update_reg_status(const lwgsm_api_cmd_evt_fn evt_fn, void* const evt_arg, const uint32_t blocking) {
+    LWGSM_MSG_VAR_DEFINE(msg);
+
+    LWGSM_MSG_VAR_ALLOC(msg, blocking);
+    LWGSM_MSG_VAR_SET_EVT(msg, evt_fn, evt_arg);
+#if LWGSM_SIM7080
+    LWGSM_MSG_VAR_REF(msg).cmd_def = LWGSM_CMD_CEREG_GET;
+#else
+    LWGSM_MSG_VAR_REF(msg).cmd_def = LWGSM_CMD_CREG_GET;
+#endif
+
+    return lwgsmi_send_msg_to_producer_mbox(&LWGSM_MSG_VAR_REF(msg), lwgsmi_initiate_cmd, 10000);
+}
+
 #if LWGSM_SIM7080
 /**
  * \brief           Set system network APN settings before asking for attach

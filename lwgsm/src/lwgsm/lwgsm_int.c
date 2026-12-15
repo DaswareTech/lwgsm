@@ -762,8 +762,13 @@ lwgsmi_parse_received(lwgsm_recv_t* rcv) {
         } else if (!strncmp(rcv->data, "+RECEIVE", 8)) {
             lwgsmi_parse_ipd(rcv->data);        /* Parse IPD */
 #endif /* LWGSM_CFG_CONN */
+#if !LWGSM_SIM7080
         } else if (!strncmp(rcv->data, "+CREG", 5)) {   /* Check for +CREG indication */
             lwgsmi_parse_creg(rcv->data, LWGSM_U8(CMD_IS_CUR(LWGSM_CMD_CREG_GET))); /* Parse +CREG response */
+#else
+        } else if (!strncmp(rcv->data, "+CEREG", 6)) {  /* Check for +CEREG indication */
+            lwgsmi_parse_cereg(rcv->data);   /* Parse +CEREG URC or query answer */
+#endif
         } else if (!strncmp(rcv->data, "+CPIN", 5)) {   /* Check for +CPIN indication for SIM */
             lwgsmi_parse_cpin(rcv->data, 1 /* !CMD_IS_DEF(LWGSM_CMD_CPIN_SET) */);  /* Parse +CPIN response */
         } else if (CMD_IS_CUR(LWGSM_CMD_COPS_GET) && !strncmp(rcv->data, "+COPS", 5)) {
@@ -1522,6 +1527,15 @@ lwgsmi_process_sub_cmd(lwgsm_msg_t* msg, uint8_t* is_ok, uint16_t* is_error) {
                 SET_NEW_CMD(LWGSM_CMD_CLCC_SET);
                 break;                          /* Set call state */
             case LWGSM_CMD_CLCC_SET:
+#else
+                /* LTE-only modem: registration is reported by +CEREG
+                 * (EPS), not +CREG (circuit switched, never registers) */
+                SET_NEW_CMD(LWGSM_CMD_CEREG_SET);
+                break;
+            case LWGSM_CMD_CEREG_SET:
+                SET_NEW_CMD(LWGSM_CMD_CEREG_GET);
+                break;                          /* Seed the status: the URC only reports changes */
+            case LWGSM_CMD_CEREG_GET:
 #endif
                 SET_NEW_CMD(LWGSM_CMD_CPIN_GET);
                 break;                          /* Get SIM state */
@@ -2067,6 +2081,18 @@ lwgsmi_initiate_cmd(lwgsm_msg_t* msg) {
         case LWGSM_CMD_CREG_GET: {              /* Get network registration status */
             AT_PORT_SEND_BEGIN_AT();
             AT_PORT_SEND_CONST_STR("+CREG?");
+            AT_PORT_SEND_END_AT();
+            break;
+        }
+        case LWGSM_CMD_CEREG_SET: {             /* Enable +CEREG message */
+            AT_PORT_SEND_BEGIN_AT();
+            AT_PORT_SEND_CONST_STR("+CEREG=1");
+            AT_PORT_SEND_END_AT();
+            break;
+        }
+        case LWGSM_CMD_CEREG_GET: {             /* Get EPS network registration status */
+            AT_PORT_SEND_BEGIN_AT();
+            AT_PORT_SEND_CONST_STR("+CEREG?");
             AT_PORT_SEND_END_AT();
             break;
         }
