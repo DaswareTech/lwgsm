@@ -347,6 +347,56 @@ lwgsmi_parse_creg(const char* str, uint8_t skip_first) {
     return 1;
 }
 
+#if LWGSM_SIM7080
+/**
+ * \brief           Parse received +CEREG message (EPS registration, LTE)
+ *
+ * The URC (`AT+CEREG=1`) is `+CEREG: <stat>`; the `AT+CEREG?` answer is
+ * `+CEREG: <n>,<stat>`. They are told apart by a digit right after the first
+ * comma (only the answer has one: an `n=2/4` URC continues with `,"<tac>"`),
+ * not by the command in progress: a URC can arrive while `AT+CEREG?` is
+ * pending. The caller has matched the full `+CEREG: ` prefix.
+ * The status is stored in the same field as +CREG on 2G modems, so
+ * \ref lwgsm_network_get_reg_status and \ref LWGSM_EVT_NETWORK_REG_CHANGED
+ * work unchanged. The event is sent only when the status changes, so polling
+ * with \ref lwgsm_network_update_reg_status does not flood the application.
+ * \param[in]       str: Input string to parse from
+ * \return          1 on success, 0 otherwise
+ */
+uint8_t
+lwgsmi_parse_cereg(const char* str) {
+    lwgsm_network_reg_status_t status;
+    const char* comma;
+
+    if (*str == '+') {
+        str += 8;                               /* Skip "+CEREG: " */
+    }
+    comma = strchr(str, ',');
+    if (comma != NULL && LWGSM_CHARISNUM(comma[1])) {
+        lwgsmi_parse_number(&str);              /* Skip <n> of the query answer */
+    }
+    status = (lwgsm_network_reg_status_t)lwgsmi_parse_number(&str);
+    if (status == lwgsm.m.network.status) {
+        return 1;
+    }
+    lwgsm.m.network.status = status;
+
+    if (status == LWGSM_NETWORK_REG_STATUS_CONNECTED ||
+        status == LWGSM_NETWORK_REG_STATUS_CONNECTED_ROAMING) {
+        /* NULL: +COPS is parsed into lwgsm.m.network.curr_operator anyway,
+         * and passing that same struct made parse_cops memcpy it onto itself */
+        lwgsm_operator_get(NULL, NULL, NULL, 0);
+#if LWGSM_CFG_NETWORK
+    } else if (lwgsm_network_is_attached()) {
+        lwgsm_network_check_status(NULL, NULL, 0);  /* Registration lost: refresh attach state */
+#endif /* LWGSM_CFG_NETWORK */
+    }
+
+    lwgsmi_send_cb(LWGSM_EVT_NETWORK_REG_CHANGED);
+    return 1;
+}
+#endif /* LWGSM_SIM7080 */
+
 /**
  * \brief           Parse received +CSQ signal value
  * \param[in]       str: Input string

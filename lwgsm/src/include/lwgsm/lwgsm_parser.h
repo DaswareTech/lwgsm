@@ -47,6 +47,7 @@ uint8_t     lwgsmi_parse_mac(const char** src, lwgsm_mac_t* mac);
 
 uint8_t     lwgsmi_parse_cpin(const char* str, uint8_t send_evt);
 uint8_t     lwgsmi_parse_creg(const char* str, uint8_t skip_first);
+uint8_t     lwgsmi_parse_cereg(const char* str);
 uint8_t     lwgsmi_parse_csq(const char* str);
 
 uint8_t     lwgsmi_parse_cmgs(const char* str, size_t* num);

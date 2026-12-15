@@ -39,7 +39,8 @@ network_utils_process_reg_change(lwgsm_evt_t* evt, char** out) {
             body = "Searching for network.\0";
             break;
         case LWGSM_NETWORK_REG_STATUS_SIM_ERR:
-            body = "SIM CARD ERROR.\0";
+            /* 3GPP stat 0 (lwgsm names it SIM_ERR) */
+            body = "Not registered, not searching.\0";
             break;
         default:
             body = "Other.\0";
