@@ -766,7 +766,7 @@ lwgsmi_parse_received(lwgsm_recv_t* rcv) {
         } else if (!strncmp(rcv->data, "+CREG", 5)) {   /* Check for +CREG indication */
             lwgsmi_parse_creg(rcv->data, LWGSM_U8(CMD_IS_CUR(LWGSM_CMD_CREG_GET))); /* Parse +CREG response */
 #else
-        } else if (!strncmp(rcv->data, "+CEREG", 6)) {  /* Check for +CEREG indication */
+        } else if (!strncmp(rcv->data, "+CEREG: ", 8)) {    /* Check for +CEREG indication */
             lwgsmi_parse_cereg(rcv->data);   /* Parse +CEREG URC or query answer */
 #endif
         } else if (!strncmp(rcv->data, "+CPIN", 5)) {   /* Check for +CPIN indication for SIM */
@@ -1519,19 +1519,21 @@ lwgsmi_process_sub_cmd(lwgsm_msg_t* msg, uint8_t* is_ok, uint16_t* is_error) {
                  */
                 lwgsmi_send_cb(LWGSM_EVT_DEVICE_IDENTIFIED);
 
-                SET_NEW_CMD(LWGSM_CMD_CREG_SET);/* Enable unsolicited code for CREG */
-                break;
-            }
-            case LWGSM_CMD_CREG_SET:
 #if !LWGSM_SIM7080
-                SET_NEW_CMD(LWGSM_CMD_CLCC_SET);
-                break;                          /* Set call state */
-            case LWGSM_CMD_CLCC_SET:
+                SET_NEW_CMD(LWGSM_CMD_CREG_SET);/* Enable unsolicited code for CREG */
 #else
                 /* LTE-only modem: registration is reported by +CEREG
                  * (EPS), not +CREG (circuit switched, never registers) */
                 SET_NEW_CMD(LWGSM_CMD_CEREG_SET);
+#endif
                 break;
+            }
+#if !LWGSM_SIM7080
+            case LWGSM_CMD_CREG_SET:
+                SET_NEW_CMD(LWGSM_CMD_CLCC_SET);
+                break;                          /* Set call state */
+            case LWGSM_CMD_CLCC_SET:
+#else
             case LWGSM_CMD_CEREG_SET:
                 SET_NEW_CMD(LWGSM_CMD_CEREG_GET);
                 break;                          /* Seed the status: the URC only reports changes */
