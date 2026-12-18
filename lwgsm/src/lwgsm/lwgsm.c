@@ -78,80 +78,86 @@ lwgsmr_t lwgsm_device_get_cached_revision(char ** rev){
 lwgsmr_t
 lwgsm_init(lwgsm_evt_fn evt_func, const uint32_t blocking) {
     lwgsmr_t res = lwgsmOK;
-    
-    lwgsm.status.f.initialized = 0;             /* Clear possible init flag */
-    lwgsm.status.f.runningProduce = 0;          /* Clear possible running flag */
-    lwgsm.status.f.runningProcess = 0;          /* Clear possible running flag */
-    lwgsm.status.f.runningLLThread = 0;         /* Clear possible running flag */
 
-    def_evt_link.fn = evt_func != NULL ? evt_func : def_callback;
-    lwgsm.evt_func = &def_evt_link;             /* Set callback function */
+    if (!lwgsm.status.f.initialized) {
+        lwgsm.status.f.runningProduce = 0;      /* Clear possible running flag */
+        lwgsm.status.f.runningProcess = 0;      /* Clear possible running flag */
+        lwgsm.status.f.runningLLThread = 0;     /* Clear possible running flag */
 
+        def_evt_link.fn = evt_func != NULL ? evt_func : def_callback;
+        lwgsm.evt_func = &def_evt_link;         /* Set callback function */
 
-    if (!lwgsm_sys_init()) {                    /* Init low-level system */
-        goto cleanup;
-    }
+        if (!lwgsm_sys_init()) {                /* Init low-level system */
+            goto cleanup;
+        }
 
-    if (!lwgsm_sys_sem_create(&lwgsm.sem_sync, 1)) {/* Create sync semaphore between threads */
-        LWGSM_DEBUGF(LWGSM_CFG_DBG_INIT | LWGSM_DBG_LVL_SEVERE | LWGSM_DBG_TYPE_TRACE,
-                   "[CORE] Cannot allocate sync semaphore!");
-        goto cleanup;
-    }
+        if (!lwgsm_sys_sem_create(&lwgsm.sem_sync, 1)) {/* Create sync semaphore between threads */
+            LWGSM_DEBUGF(LWGSM_CFG_DBG_INIT | LWGSM_DBG_LVL_SEVERE | LWGSM_DBG_TYPE_TRACE,
+                       "[CORE] Cannot allocate sync semaphore!");
+            goto cleanup;
+        }
 
-    if (!lwgsm_sys_sem_create(&lwgsm.sem_end_sync, 0)) {/* Create end sync semaphore */
-        LWGSM_DEBUGF(LWGSM_CFG_DBG_INIT | LWGSM_DBG_LVL_SEVERE | LWGSM_DBG_TYPE_TRACE,
-                   "[CORE] Cannot allocate end sync semaphore!");
-        goto cleanup;
-    }
+        if (!lwgsm_sys_sem_create(&lwgsm.sem_end_sync, 0)) {/* Create end sync semaphore */
+            LWGSM_DEBUGF(LWGSM_CFG_DBG_INIT | LWGSM_DBG_LVL_SEVERE | LWGSM_DBG_TYPE_TRACE,
+                       "[CORE] Cannot allocate end sync semaphore!");
+            goto cleanup;
+        }
 
-    /* Create message queues */
-    if (!lwgsm_sys_mbox_create(&lwgsm.mbox_producer, LWGSM_CFG_THREAD_PRODUCER_MBOX_SIZE)) {
-        LWGSM_DEBUGF(LWGSM_CFG_DBG_INIT | LWGSM_DBG_LVL_SEVERE | LWGSM_DBG_TYPE_TRACE,
-                   "[CORE] Cannot allocate producer mbox queue!");
-        goto cleanup;
-    }
-    if (!lwgsm_sys_mbox_create(&lwgsm.mbox_process, LWGSM_CFG_THREAD_PROCESS_MBOX_SIZE)) {
-        LWGSM_DEBUGF(LWGSM_CFG_DBG_INIT | LWGSM_DBG_LVL_SEVERE | LWGSM_DBG_TYPE_TRACE,
-                   "[CORE] Cannot allocate process mbox queue!");
-        goto cleanup;
-    }
+        /* Create message queues */
+        if (!lwgsm_sys_mbox_create(&lwgsm.mbox_producer, LWGSM_CFG_THREAD_PRODUCER_MBOX_SIZE)) {
+            LWGSM_DEBUGF(LWGSM_CFG_DBG_INIT | LWGSM_DBG_LVL_SEVERE | LWGSM_DBG_TYPE_TRACE,
+                       "[CORE] Cannot allocate producer mbox queue!");
+            goto cleanup;
+        }
+        if (!lwgsm_sys_mbox_create(&lwgsm.mbox_process, LWGSM_CFG_THREAD_PROCESS_MBOX_SIZE)) {
+            LWGSM_DEBUGF(LWGSM_CFG_DBG_INIT | LWGSM_DBG_LVL_SEVERE | LWGSM_DBG_TYPE_TRACE,
+                       "[CORE] Cannot allocate process mbox queue!");
+            goto cleanup;
+        }
 
+        /* Create threads */
+        lwgsm.status.f.runningProduce = 1;             /* Set running flag before thread creation */
+        lwgsm_sys_sem_wait(&lwgsm.sem_sync, 0);
+        if (!lwgsm_sys_thread_create(&lwgsm.thread_produce, "lwgsm_produce", lwgsm_thread_produce, &lwgsm.sem_sync, LWGSM_SYS_THREAD_SS, LWGSM_SYS_THREAD_PRIO)) {
+            LWGSM_DEBUGF(LWGSM_CFG_DBG_INIT | LWGSM_DBG_LVL_SEVERE | LWGSM_DBG_TYPE_TRACE,
+                       "[CORE] Cannot create producing thread!");
+            lwgsm_sys_sem_release(&lwgsm.sem_sync); /* Release semaphore and return */
+            goto cleanup;
+        }
+        lwgsm_sys_sem_wait(&lwgsm.sem_sync, 0); /* Wait semaphore, should be unlocked in produce thread */
+        lwgsm.status.f.runningProcess = 1;      /* Set running flag before thread creation */
+        if (!lwgsm_sys_thread_create(&lwgsm.thread_process, "lwgsm_process", lwgsm_thread_process, &lwgsm.sem_sync, LWGSM_SYS_THREAD_SS, LWGSM_SYS_THREAD_PRIO)) {
+            LWGSM_DEBUGF(LWGSM_CFG_DBG_INIT | LWGSM_DBG_LVL_SEVERE | LWGSM_DBG_TYPE_TRACE,
+                       "[CORE] Cannot create processing thread!");
+            lwgsm_sys_thread_terminate(&lwgsm.thread_produce);  /* Delete produce thread */
+            lwgsm_sys_sem_release(&lwgsm.sem_sync); /* Release semaphore and return */
+            goto cleanup;
+        }
+        lwgsm_sys_sem_wait(&lwgsm.sem_sync, 0); /* Wait semaphore, should be unlocked in produce thread */
+        lwgsm_sys_sem_release(&lwgsm.sem_sync); /* Release semaphore manually */
 
-    /* Create threads */
-    lwgsm.status.f.runningProduce = 1;                 /* Set running flag before thread creation */
-    lwgsm_sys_sem_wait(&lwgsm.sem_sync, 0);
-    if (!lwgsm_sys_thread_create(&lwgsm.thread_produce, "lwgsm_produce", lwgsm_thread_produce, &lwgsm.sem_sync, LWGSM_SYS_THREAD_SS, LWGSM_SYS_THREAD_PRIO)) {
-        LWGSM_DEBUGF(LWGSM_CFG_DBG_INIT | LWGSM_DBG_LVL_SEVERE | LWGSM_DBG_TYPE_TRACE,
-                   "[CORE] Cannot create producing thread!");
-        lwgsm_sys_sem_release(&lwgsm.sem_sync); /* Release semaphore and return */
-        goto cleanup;
-    }
-    lwgsm_sys_sem_wait(&lwgsm.sem_sync, 0);     /* Wait semaphore, should be unlocked in produce thread */
-    lwgsm.status.f.runningProcess = 1;          /* Set running flag before thread creation */
-    if (!lwgsm_sys_thread_create(&lwgsm.thread_process, "lwgsm_process", lwgsm_thread_process, &lwgsm.sem_sync, LWGSM_SYS_THREAD_SS, LWGSM_SYS_THREAD_PRIO)) {
-        LWGSM_DEBUGF(LWGSM_CFG_DBG_INIT | LWGSM_DBG_LVL_SEVERE | LWGSM_DBG_TYPE_TRACE,
-                   "[CORE] Cannot create processing thread!");
-        lwgsm_sys_thread_terminate(&lwgsm.thread_produce);  /* Delete produce thread */
-        lwgsm_sys_sem_release(&lwgsm.sem_sync); /* Release semaphore and return */
-        goto cleanup;
-    }
-    lwgsm_sys_sem_wait(&lwgsm.sem_sync, 0);     /* Wait semaphore, should be unlocked in produce thread */
-    lwgsm_sys_sem_release(&lwgsm.sem_sync);     /* Release semaphore manually */
+        lwgsm_core_lock();
+        lwgsm.ll.uart.baudrate = LWGSM_CFG_AT_PORT_BAUDRATE;
+        lwgsm.status.f.runningLLThread = 1;     /* Set running flag before thread creation */
 
-    lwgsm_core_lock();
-    lwgsm.ll.uart.baudrate = LWGSM_CFG_AT_PORT_BAUDRATE;
-    lwgsm.status.f.runningLLThread = 1;         /* Set running flag before thread creation */
-
-    lwgsm_ll_init(&lwgsm.ll);                   /* Init low-level communication */
+        lwgsm_ll_init(&lwgsm.ll);               /* Init low-level communication */
 
 #if !LWGSM_CFG_INPUT_USE_PROCESS
-    lwgsm_buff_init(&lwgsm.buff, LWGSM_CFG_RCV_BUFF_SIZE);  /* Init buffer for input data */
+        lwgsm_buff_init(&lwgsm.buff, LWGSM_CFG_RCV_BUFF_SIZE);  /* Init buffer for input data */
 #endif /* !LWGSM_CFG_INPUT_USE_PROCESS */
 
-    lwgsm.status.f.initialized = 1;             /* We are initialized now */
-    lwgsm.status.f.dev_present = 1;             /* We assume device is present at this point */
+        lwgsm.status.f.initialized = 1;         /* We are initialized now */
+        lwgsm.status.f.dev_present = 1;         /* We assume device is present at this point */
 
-    lwgsmi_send_cb(LWGSM_EVT_INIT_FINISH);      /* Call user callback function */
+        lwgsmi_send_cb(LWGSM_EVT_INIT_FINISH);  /* Call user callback function */
+    } else {
+        /* Stack threads, queues and UART are already up (e.g. retrying after a
+         * bounded modem AT timeout); update callback and retry modem bring-up
+         * without leaking duplicate threads or mboxes. */
+        lwgsm_core_lock();
+        def_evt_link.fn = evt_func != NULL ? evt_func : def_callback;
+        lwgsm.evt_func = &def_evt_link;
+    }
 
     /*
      * Call reset command and call default
@@ -163,12 +169,20 @@ lwgsm_init(lwgsm_evt_fn evt_func, const uint32_t blocking) {
 #if !LWGSM_SIM7080
         res = lwgsm_reset_with_delay(LWGSM_CFG_RESET_DELAY_DEFAULT, NULL, NULL, blocking);  /* Send reset sequence with delay */
 #else
-        lwgsm_reset_hw(1000, blocking);
-        res = lwgsm_reset(NULL, NULL, blocking);
-        do{
-            res = lwgsm_check_at(blocking);
-        }while(res != lwgsmOK);
-        res = lwgsm_config_module(NULL, NULL, blocking);
+        res = lwgsm_reset_hw(1000, blocking);
+        if (res == lwgsmOK) {
+            /* Match esp_lwgsm_reset_sw(): ignore lwgsm_reset() return value
+             * and probe AT up to 60 times (~30 s) before configuring module. */
+            (void)lwgsm_reset(NULL, NULL, blocking);
+            uint32_t attempts = 0;
+            do {
+                res = lwgsm_check_at(blocking);
+                attempts++;
+            } while (res != lwgsmOK && attempts < 60U);
+            if (res == lwgsmOK) {
+                res = lwgsm_config_module(NULL, NULL, blocking);
+            }
+        }
 #endif
         lwgsm_core_lock();
     }
@@ -337,9 +351,11 @@ lwgsm_reset_hw(const uint32_t pin_delay, const uint32_t blocking) {
         lwgsm.ll.reset_fn(0);
         lwgsm_delay(LWGSM_CFG_WAIT_AFTER_RESET);
     }
-    do{
+    uint32_t attempts = 0;
+    do {
         res = lwgsm_check_at(blocking);
-    }while(res != lwgsmOK);
+        attempts++;
+    } while (res != lwgsmOK && attempts < 60U);
 
     LWGSM_DEBUGF(LWGSM_CFG_DBG_INIT | LWGSM_DBG_TYPE_TRACE | LWGSM_DBG_LVL_ALL, "HW reset complete.");
 
