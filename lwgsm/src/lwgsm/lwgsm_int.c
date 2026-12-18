@@ -1978,12 +1978,19 @@ lwgsmi_process_sub_cmd(lwgsm_msg_t* msg, uint8_t* is_ok, uint16_t* is_error) {
          * Is it device firmware bug?
          */
         if (CMD_IS_CUR(LWGSM_CMD_CACLOSE) && *is_error) {
+            /* Clear active/in_closing flags so a failed AT+CACLOSE (e.g. after remote
+             * close or modem state mismatch) never leaks one of the 6 connection slots. */
+            uint8_t was_client = msg->msg.conn_close.conn->status.f.active &&
+                                 msg->msg.conn_close.conn->status.f.client;
+            msg->msg.conn_close.conn->status.f.active = 0;
+            msg->msg.conn_close.conn->status.f.in_closing = 0;
+
             /* Notify upper layer about failed close event */
             lwgsm.evt.type = LWGSM_EVT_CONN_CLOSE;
             lwgsm.evt.evt.conn_active_close.conn = msg->msg.conn_close.conn;
             lwgsm.evt.evt.conn_active_close.forced = 1;
             lwgsm.evt.evt.conn_active_close.res = lwgsmERR;
-            lwgsm.evt.evt.conn_active_close.client = msg->msg.conn_close.conn->status.f.active && msg->msg.conn_close.conn->status.f.client;
+            lwgsm.evt.evt.conn_active_close.client = was_client;
             lwgsmi_send_conn_cb(msg->msg.conn_close.conn, NULL);
         }
 #endif
@@ -3037,6 +3044,40 @@ lwgsmi_process_events_for_timeout_or_error(lwgsm_msg_t* msg, lwgsmr_t err) {
         case LWGSM_CMD_CASEND: {
             /* Send data error event */
             CONN_SEND_DATA_SEND_EVT(msg, err);
+            break;
+        }
+
+        case LWGSM_CMD_CACLOSE: {
+            /* Timed-out AT+CACLOSE must still release the local slot so repeated
+             * close timeouts cannot exhaust all 6 connection slots. */
+            if (msg->msg.conn_close.conn != NULL) {
+                uint8_t was_client = msg->msg.conn_close.conn->status.f.active &&
+                                     msg->msg.conn_close.conn->status.f.client;
+                msg->msg.conn_close.conn->status.f.active = 0;
+                msg->msg.conn_close.conn->status.f.in_closing = 0;
+                lwgsm.evt.type = LWGSM_EVT_CONN_CLOSE;
+                lwgsm.evt.evt.conn_active_close.conn = msg->msg.conn_close.conn;
+                lwgsm.evt.evt.conn_active_close.forced = 1;
+                lwgsm.evt.evt.conn_active_close.res = err;
+                lwgsm.evt.evt.conn_active_close.client = was_client;
+                lwgsmi_send_conn_cb(msg->msg.conn_close.conn, NULL);
+            }
+            break;
+        }
+
+        case LWGSM_CMD_CARECV: {
+            /* If AT+CARECV timed out mid-payload, clear ipd.read and free any
+             * partial buffer so subsequent AT responses are not swallowed as payload. */
+            if (lwgsm.m.ipd.read) {
+                lwgsm.m.ipd.read = 0;
+                lwgsm.m.ipd.rem_len = 0;
+                lwgsm.m.ipd.tot_len = 0;
+                lwgsm.m.ipd.buff_ptr = 0;
+                if (lwgsm.m.ipd.buff != NULL) {
+                    lwgsm_pbuf_free(lwgsm.m.ipd.buff);
+                    lwgsm.m.ipd.buff = NULL;
+                }
+            }
             break;
         }
 #endif

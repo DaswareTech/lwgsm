@@ -183,7 +183,12 @@ static void usart_ll_thread(void* arg)
                         if (dataBlock.packet == NULL) {
                             break;
                         }
-                        dataBlock.packetLength = uart_read_bytes(LWGSM_UART_NUM, dataBlock.packet, buffered_data_len, 0);
+                        int rd = uart_read_bytes(LWGSM_UART_NUM, dataBlock.packet, buffered_data_len, 0);
+                        if (rd <= 0) {
+                            vPortFree(dataBlock.packet);
+                            break;
+                        }
+                        dataBlock.packetLength = (size_t)rd;
                         /* Wait a little rather than drop bytes mid-response: chunks are now small, one per UART
                          * event, and meanwhile the 8 KB UART ring keeps receiving. */
                         if(xQueueSend(data_to_process_queue_id, &dataBlock, pdMS_TO_TICKS(100)) != pdPASS){
