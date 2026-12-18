@@ -421,7 +421,7 @@ lwgsm_netconn_write(lwgsm_netconn_p nc, const void* data, size_t btw) {
         LWGSM_MEMCPY(&nc->buff.buff[nc->buff.ptr], d, btw); /* Copy data to buffer */
         nc->buff.ptr += btw;
     } else {                                    /* Still no memory available? */
-        return lwgsm_conn_send(nc->conn, data, btw, NULL, 1);   /* Simply send directly blocking */
+        return lwgsm_conn_send(nc->conn, d, btw, NULL, 1);      /* Simply send directly blocking */
     }
     return lwgsmOK;
 }
@@ -572,7 +572,8 @@ lwgsm_netconn_receive_manual(lwgsm_netconn_p nc, lwgsm_pbuf_p* pbuf, size_t len)
             return lwgsmOK;
         }
 
-        if (nc->conn == NULL || !lwgsm_conn_is_active(nc->conn) || nc->conn->status.f.in_closing) {
+        if (nc->conn == NULL || !lwgsm_conn_is_active(nc->conn) || nc->conn->status.f.in_closing ||
+            (nc->conn->status.f.remote_closed && !nc->conn->status.f.data_available && !nc->conn->status.f.full)) {
             return lwgsmCLOSED;
         }
 

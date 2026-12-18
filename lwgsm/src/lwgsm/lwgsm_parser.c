@@ -416,7 +416,8 @@ lwgsmi_parse_csq(const char* str) {
         rssi = 0;
     }
     lwgsm.m.rssi = rssi;                        /* Save RSSI to global variable */
-    if (lwgsm.msg->cmd_def == LWGSM_CMD_CSQ_GET &&
+    if (lwgsm.msg != NULL &&
+        lwgsm.msg->cmd_def == LWGSM_CMD_CSQ_GET &&
         lwgsm.msg->msg.csq.rssi != NULL) {
         *lwgsm.msg->msg.csq.rssi = rssi;        /* Save to user variable */
     }
